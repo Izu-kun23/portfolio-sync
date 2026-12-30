@@ -1,0 +1,127 @@
+name: Portfolio sync
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  repository_dispatch:
+    types: [project-pushed] # optional instant trigger, see README.md
+  workflow_dispatch:
+    inputs:
+      project:
+        description: 'Only this project (its id in config.json); empty for all'
+        type: string
+      force:
+        description: 'Look again even if nothing was pushed'
+        type: boolean
+        default: false
+  push:
+    branches-ignore: [main]
+
+concurrency:
+  group: portfolio-sync-${{ github.event_name == 'push' && github.ref || 'live' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # On a branch: takes the pictures and attaches them to the run. Publishes nothing.
+  preview:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: Izu-kun23/my-portfolio, path: portfolio, persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          npm ci
+          npm ci --prefix portfolio
+          npx playwright install --with-deps chromium
+      - run: npm test
+      - run: node sync.mjs --preview --project calaya-engineering
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - run: npm run build --prefix portfolio
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-pictures
+          path: |
+            portfolio/src/assets/cover
+            portfolio/src/assets/work
+
+  sync:
+    if: github.event_name != 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PROJECT: ${{ inputs.project }}
+      FORCE: ${{ inputs.force && '--force' || '' }}
+      HAS_WRITE_TOKEN: ${{ secrets.PORTFOLIO_WRITE_TOKEN != '' }}
+    steps:
+      - name: Not set up yet
+        if: env.HAS_WRITE_TOKEN != 'true'
+        run: echo '::warning::Add the PORTFOLIO_WRITE_TOKEN secret so the portfolio can be updated. See README.md.'
+
+      - uses: actions/checkout@v4
+        if: env.HAS_WRITE_TOKEN == 'true'
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v4
+        if: env.HAS_WRITE_TOKEN == 'true'
+        with:
+          repository: Izu-kun23/my-portfolio
+          path: portfolio
+          token: ${{ secrets.PORTFOLIO_WRITE_TOKEN }}
+      - uses: actions/setup-node@v4
+        if: env.HAS_WRITE_TOKEN == 'true'
+        with: { node-version: 22 }
+
+      - name: Look for new pushes
+        id: check
+        if: env.HAS_WRITE_TOKEN == 'true'
+        env:
+          PORTFOLIO_SYNC_TOKEN: ${{ secrets.PORTFOLIO_SYNC_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node sync.mjs --check $FORCE ${PROJECT:+--project "$PROJECT"}
+
+      - name: Install
+        if: steps.check.outputs.needed == 'true'
+        run: |
+          npm ci
+          npm ci --prefix portfolio
+          npx playwright install --with-deps chromium
+
+      - name: Update pictures and text
+        if: steps.check.outputs.needed == 'true'
+        env:
+          PORTFOLIO_SYNC_TOKEN: ${{ secrets.PORTFOLIO_SYNC_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node sync.mjs $FORCE ${PROJECT:+--project "$PROJECT"}
+
+      - name: Check the portfolio still builds
+        if: steps.check.outputs.needed == 'true'
+        run: npm run build --prefix portfolio
+
+      - name: Publish
+        if: steps.check.outputs.needed == 'true'
+        working-directory: portfolio
+        run: |
+          git add src/data/work.auto.json src/assets/cover src/assets/work
+          if git diff --cached --quiet; then echo 'Nothing changed.'; exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Sync portfolio with the latest project updates'
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      - name: Report text problems
+        if: steps.check.outputs.needed == 'true'
+        run: |
+          if [ -f .failed ]; then
+            echo '::error::Pictures were handled, but the text was not. See the warnings above.'
+            exit 1
+          fi
