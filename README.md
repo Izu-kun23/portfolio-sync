@@ -6,7 +6,7 @@ When a project listed in `config.json` gets a push, this updates its entry in [m
 - **Captions:** rewritten only if they no longer describe the new picture.
 - **Features:** Claude reads what changed and lists anything the case study does not mention, under "More features". Text written in the portfolio's `src/data/work.ts` is never edited.
 
-It looks for pushes once an hour, waits until the new version is live, checks that the portfolio builds, then commits to the portfolio's `main`, which Vercel deploys. GitHub can start scheduled runs late.
+It looks for pushes about every 15 minutes, waits until the new version is live, checks that the portfolio builds, then commits to the portfolio's `main`, which Vercel deploys. GitHub can start scheduled runs late.
 
 ## Setup
 
@@ -45,4 +45,5 @@ A project can start the sync itself by sending a `project-pushed` `repository_di
 ## Good to know
 
 - Source code of the listed projects is sent to the Claude API to find features. Environment files, tests and configuration folders are left out.
-- Private repositories have a monthly allowance of GitHub Actions minutes. Each hourly check uses about one, which is why it does not run more often.
+- This repository is public, so the names in `config.json` and the workflow logs are too. If you make it private, change the schedule in `.github/workflows/sync.yml` to hourly (`23 * * * *`): private repositories have a monthly allowance of Actions minutes and each check uses about one.
+- GitHub pauses scheduled workflows in public repositories after 60 days without activity. Re-enable it in the Actions tab.

@@ -2,7 +2,7 @@ name: Portfolio sync
 
 on:
   schedule:
-    - cron: '23 * * * *'
+    - cron: '7,22,37,52 * * * *'
   repository_dispatch:
     types: [project-pushed] # optional instant trigger, see README.md
   workflow_dispatch:
